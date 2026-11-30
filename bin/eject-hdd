@@ -45,6 +45,9 @@ sync
 # 4. Check if currently mounted and unmount
 MOUNT_POINT=$(findmnt -n -o TARGET "$PART_DEV" 2>/dev/null || true)
 if [ -n "$MOUNT_POINT" ]; then
+    if [[ "$MOUNT_POINT" == */"My HDD" ]] && systemctl is-active --quiet smb.service 2>/dev/null; then
+        sudo -n /usr/bin/smbcontrol smbd close-share MyHDD >/dev/null 2>&1 && sleep 0.5 || true
+    fi
     echo "🔄 Unmounting $MOUNT_POINT..."
     ERR_TMP=$(mktemp)
     if ! udisksctl unmount -b "$PART_DEV" >/dev/null 2>"$ERR_TMP"; then
