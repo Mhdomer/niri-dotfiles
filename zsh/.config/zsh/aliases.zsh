@@ -24,6 +24,7 @@ alias grep='rg --color=auto'
 alias hl='rg --passthru'
 alias diff='diff --color=auto'
 alias df='df -h'
+alias lsblk='lsblk -o NAME,SIZE,FSTYPE,LABEL,UUID,MOUNTPOINT'
 
 # =========================================================
 # Navigation
