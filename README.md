@@ -2,11 +2,11 @@
 
 # Niri Dotfiles (CachyOS + Noctalia Shell)
 
-**Scrollable Wayland desktop configuration on CachyOS Linux with Niri, Noctalia Shell, Kitty, Fish, and Catppuccin Mocha.**
+**Scrollable Wayland desktop configuration on CachyOS Linux with Niri, Noctalia Shell, Kitty, Zsh, Fish, and Catppuccin Mocha.**
 
 [![OS](https://img.shields.io/badge/OS-CachyOS%20%7C%20Arch%20Linux-00a88f?style=flat&logo=archlinux&logoColor=white)](https://cachyos.org)
 [![Compositor](https://img.shields.io/badge/WM-Niri-585b70?style=flat&logo=wayland&logoColor=white)](https://github.com/YaLTeR/niri)
-[![Shell](https://img.shields.io/badge/Shell-Fish%20%7C%20Starship-89b4fa?style=flat&logo=fishshell&logoColor=white)](https://fishshell.com)
+[![Shell](https://img.shields.io/badge/Shell-Zsh%20%7C%20Fish%20%7C%20Starship-89b4fa?style=flat&logo=gnubash&logoColor=white)](https://www.zsh.org)
 [![Terminal](https://img.shields.io/badge/Terminal-Kitty-f38ba8?style=flat&logo=kitty&logoColor=white)](https://sw.kovidgoyal.net/kitty/)
 [![Desktop Shell](https://img.shields.io/badge/Panel-Noctalia%20Shell-cba6f7?style=flat&logo=qml&logoColor=white)](https://noctalia.dev)
 [![Theme](https://img.shields.io/badge/Theme-Catppuccin%20Mocha-fab387?style=flat&logo=curseforge&logoColor=white)](https://github.com/catppuccin/catppuccin)
@@ -32,8 +32,11 @@
 - **Desktop Song Recognition:** Pressing `Mod + Shift + M` samples your PipeWire speaker sink using SongRec (Shazam CLI), copies the track name to the clipboard, and triggers a desktop notification.
 - **Region Screen OCR:** Pressing `Mod + Shift + O` lets you drag a crop area via `slurp` and extracts text directly into the Wayland clipboard using Tesseract (configured for Arabic and English).
 - **Media Controls:** Dedicated shortcuts for Spotify playback (`Mod + M` toggle, `Mod + .` next, `Mod + ,` previous) and background Holy Quran Radio streaming (`Mod + C`).
+- **Quick Gemini Floating Chat:** Pressing `Mod + Space` launches or toggles a floating Helium web-app window for Gemini (`820x680`), pulling it to the active workspace when unfocused and closing only Gemini when focused.
+- **Voice-to-Text Dictation:** Pressing `Mod + A` toggles local Handy speech-to-text transcription directly into the focused window.
+- **Modular Zsh + Cached Completions:** `ZDOTDIR` layout (`zsh/.config/zsh/`) with `zsh-vi-mode`, lazy-loaded NVM, `prompt-switch [old|default]` for live Starship theme toggling, and `comp-refresh` for zero-overhead static CLI completions (`kubectl`, `k9s`, `uv`, `gitleaks`, `zellij`, `bw`, `dive`, `xh`, `trip`, `zlib`, plus `aws_completer`).
 - **Kitty Scrollback Search:** Pressing `Ctrl + Shift + F` inside Kitty overlays an interactive fuzzy search (`fzf`) over the full terminal history and output buffer.
-- **DevSecOps Shell Utilities:** Custom Fish functions for system health, including cache cleaning (`clean`), process hunting (`slay`), zombie process tracking (`zombies`), and config integrity diffs (`pkgdiff`).
+- **DevSecOps Shell Utilities:** Custom Zsh and Fish utilities for system health, including cache cleaning (`clean`), process hunting (`slay`), zombie process tracking (`zombies`), config integrity diffs (`pkgdiff`), and audio stream helpers (`tv-audio`).
 - **Night Light:** Toggles `wlsunset` color temperature to 4000K with `Mod + N`.
 
 ---
@@ -62,12 +65,13 @@ Tested and daily-driven on:
 | **Compositor** | [Niri](https://github.com/YaLTeR/niri) | `niri/config.kdl`, `niri/cfg/*.kdl` |
 | **Desktop Shell** | [Noctalia Shell](https://noctalia.dev) | `niri/noctalia.kdl` |
 | **Terminal** | [Kitty](https://sw.kovidgoyal.net/kitty/) | `kitty/kitty.conf` |
-| **Shell** | [Fish](https://fishshell.com) | `fish/config.fish`, `fish/functions/` |
-| **Prompt** | [Starship](https://starship.rs) | `~/.config/starship.toml` |
-| **File Manager** | [Yazi](https://github.com/sxyazi/yazi) + [Dolphin](https://apps.kde.org/dolphin/) | `~/.config/yazi/` |
-| **Multiplexer** | [Zellij](https://zellij.dev) | `zellij/config.kdl` |
+| **Primary Shell** | [Zsh](https://www.zsh.org) (`ZDOTDIR`) | `zsh/.zshenv`, `zsh/.config/zsh/*.zsh` |
+| **Secondary Shell** | [Fish](https://fishshell.com) | `fish/config.fish`, `fish/functions/` |
+| **Prompt** | [Starship](https://starship.rs) | `zsh/.config/zsh/starship.toml`, `zsh/.config/starship.toml` |
+| **File Manager** | [Yazi](https://github.com/sxyazi/yazi) + [Dolphin](https://apps.kde.org/dolphin/) | `yazi/` |
+| **Multiplexer** | [Zellij](https://zellij.dev) / [tmux](https://github.com/tmux/tmux) | `zellij/config.kdl`, `tmux/` |
 | **Video Player** | [MPV](https://mpv.io) (uosc overlay) | `mpv/mpv.conf` |
-| **Git & Containers** | [Lazygit](https://github.com/jesseduffield/lazygit) / [Lazydocker](https://github.com/jesseduffield/lazydocker) | `lazygit/config.yml` |
+| **Git & Containers** | [Lazygit](https://github.com/jesseduffield/lazygit) / [Lazydocker](https://github.com/jesseduffield/lazydocker) | `lazygit/config.yml`, `git/` |
 | **System Info** | [Fastfetch](https://github.com/fastfetch-cli/fastfetch) | `fastfetch/config.jsonc` |
 
 ---
@@ -77,15 +81,20 @@ Tested and daily-driven on:
 ```text
 .
 ├── assets/          # Screenshots for preview and documentation
-├── bin/             # Standalone helper scripts (OCR, Shazam, Wi-Fi monitor)
+├── bin/             # Standalone helper scripts (OCR, Shazam, Wi-Fi, clean, tv-audio, handy)
 ├── fastfetch/       # System information fetch layout
-├── fish/            # Shell functions, aliases, and environment hooks
+├── fish/            # Secondary Fish shell functions, aliases, and environment hooks
+├── git/             # Git configuration
 ├── kitty/           # Terminal configuration and keybindings
 ├── lazygit/         # Git TUI styling
 ├── mpv/             # Media player configuration with uosc interface
-├── niri/            # Compositor layout, keybindings, and window rules
+├── niri/            # Compositor layout, keybindings, scripts, and window rules
 ├── packages/        # Local package patches (e.g. Noctalia Qt 6.12 compatibility)
-└── zellij/          # Terminal multiplexer layouts and options
+├── qt6ct/           # Qt6 theming settings
+├── tmux/            # tmux configuration
+├── yazi/            # Yazi terminal file manager config
+├── zellij/          # Terminal multiplexer layouts and options
+└── zsh/             # GNU Stow Zsh package (.zshenv, modular .config/zsh/*.zsh, Starship themes)
 ```
 
 ---
@@ -113,7 +122,10 @@ Tested and daily-driven on:
 | `Mod + V` | Clipboard History | Opens CopyQ clipboard manager |
 | `Mod + W` | Wallpaper Selector | Noctalia wallpaper picker |
 | `Mod + Shift + W` | Window Switcher | Noctalia window search and focus |
-| `Mod + S` | Control Center | Opens Noctalia quick settings |
+| `Mod + S` | Noctalia Settings | Opens Noctalia settings panel |
+| `Mod + I` | Control Center | Opens Noctalia quick control center |
+| `Mod + A` | Voice Dictation | Toggles Handy speech-to-text transcription |
+| `Mod + Space` | Quick Gemini Chat | Toggles floating Gemini web app on focused workspace |
 | `Mod + N` | Night Light Toggle | Toggles wlsunset 4000K warm color temperature |
 | `Mod + C` | Quran Radio | Toggles background Quran radio stream |
 | `Mod + L` | Screen Lock | Locks session via Noctalia lockscreen |
@@ -126,8 +138,11 @@ Tested and daily-driven on:
 | `Mod + Left / Right` | Focus Column | Moves focus to adjacent column |
 | `Mod + Up / Down` | Focus Window | Moves focus vertically within column or tab |
 | `Mod + Ctrl + Left / Right` | Move Column | Moves column left or right along ribbon |
+| `Mod + Shift + Left / Right` | Focus Monitor | Moves focus between laptop (`eDP-2`) and external display (`DP-3`) |
+| `Mod + Shift + Ctrl + Left / Right` | Move Column to Monitor | Sends focused column to adjacent display |
+| `Mod + Ctrl + Scroll Up / Down` | Move Column Workspace | Shifts focused column up or down across workspaces |
 | `Mod + Shift + T` | Tabbed Column | Toggles column between vertical split and tabs |
-| `Mod + [` / `Mod + ]` | Consume Window | Pulls adjacent window into current tabbed group |
+| `Mod + [` / `Mod + ]` | Consume / Expel Window | Pulls adjacent window into a tabbed group or pops focused window out |
 | `Mod + D` | Preset Width | Cycles column width between 33%, 50%, and 67% |
 | `Mod + F` | Maximize Column | Expands column to fill screen width |
 | `Mod + Shift + C` | Center Column | Centers focused column on screen |
@@ -152,22 +167,25 @@ Tested and daily-driven on:
 
 ## Custom Shell Functions
 
-These utilities are tracked under `fish/functions/` and available across all shell sessions:
+These utilities are defined across `zsh/.config/zsh/` (`aliases.zsh`, `prompt.zsh`, `completions.zsh`), `fish/functions/`, and `bin/`:
 
 | Command | Description |
 | :--- | :--- |
+| `prompt-switch [old\|default]` | Toggles Starship live between the custom single-line theme and the default two-line theme (persisted in `~/.config/zsh/.starship-mode`). |
+| `comp-refresh` | Regenerates static Zsh completions in `~/.config/zsh/completions/` and rebuilds `zcompdump` + `zcompdump.zwc`. |
 | `wifi-networks` | Scans local Wi-Fi networks and prints a table grouped by frequency (2.4, 5, 6 GHz). |
 | `clean` | Cleans pacman cache, paru cache, pip, cargo, docker, and displays free disk space via `duf`. |
 | `pkgdiff <file>` | Compares a modified system file against the clean upstream package version. |
-| `slay` | Detects and prompts to kill processes consuming more than 90% CPU. |
+| `slay` | Detects and terminates runaway processes consuming more than 90% CPU. |
 | `zombies` | Finds zombie processes and prints their parent PID for cleanup. |
 | `fast <command>` | Runs command under maximum CPU performance governor profile. |
 | `dotenv [file]` | Exports variables from a `.env` file into current session. |
+| `fif <query>` | Interactive ripgrep search with live `bat` preview that opens Neovim at the matched line. |
+| `ex <archive>` | Universal archive extractor (`.zip`, `.tar.*`, `.7z`, `.rar`, `.bz2`, `.gz`). |
 | `hl <pattern>` | Highlights matched text in color while keeping full output visible. |
 | `kssh <host>` | Connects via SSH and clones Kitty terminfo to prevent broken remote terminal visuals. |
 | `y` | Launches Yazi file manager and changes shell directory to current path on exit. |
-| `lg` | Launches Lazygit. |
-| `lzd` | Launches Lazydocker. |
+| `lg` / `lzd` / `zj` | Launches Lazygit, Lazydocker, or Zellij. |
 
 ---
 
