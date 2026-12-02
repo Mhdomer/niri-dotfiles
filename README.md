@@ -34,7 +34,7 @@
 - **Media Controls:** Dedicated shortcuts for Spotify playback (`Mod + M` toggle, `Mod + .` next, `Mod + ,` previous) and background Holy Quran Radio streaming (`Mod + C`).
 - **Quick Gemini Floating Chat:** Pressing `Mod + Space` launches or toggles a floating Helium web-app window for Gemini (`820x680`), pulling it to the active workspace when unfocused and closing only Gemini when focused.
 - **Voice-to-Text Dictation:** Pressing `Mod + A` toggles local Handy speech-to-text transcription directly into the focused window.
-- **Modular Zsh + Cached Completions:** `ZDOTDIR` layout (`zsh/.config/zsh/`) with `zsh-vi-mode`, lazy-loaded NVM, `prompt-switch [old|default]` for live Starship theme toggling, and `comp-refresh` for zero-overhead static CLI completions (`kubectl`, `k9s`, `uv`, `gitleaks`, `zellij`, `bw`, `dive`, `xh`, `trip`, `zlib`, plus `aws_completer`).
+- **Modular Zsh + `fzf-tab` Completions:** `ZDOTDIR` layout (`zsh/.config/zsh/`) with `fzf-tab` (fuzzy Tab completion with `eza` and `ps` previews), `zsh-vi-mode`, lazy-loaded NVM, `prompt-switch [old|default]` for live Starship theme toggling, and `comp-refresh` for zero-overhead static CLI completions (`kubectl`, `k9s`, `uv`, `gitleaks`, `zellij`, `bw`, `dive`, `xh`, `trip`, `zlib`, plus `aws_completer` and a patched `_networkmanager`).
 - **Kitty Scrollback Search:** Pressing `Ctrl + Shift + F` inside Kitty overlays an interactive fuzzy search (`fzf`) over the full terminal history and output buffer.
 - **DevSecOps Shell Utilities:** Custom Zsh and Fish utilities for system health, including cache cleaning (`clean`), process hunting (`slay`), zombie process tracking (`zombies`), config integrity diffs (`pkgdiff`), and audio stream helpers (`tv-audio`).
 - **Night Light:** Toggles `wlsunset` color temperature to 4000K with `Mod + N`.
@@ -217,7 +217,7 @@ From the repository directory, run `stow` targeting your home directory:
 stow -v -t ~ zsh fish kitty niri fastfetch lazygit mpv zellij
 ```
 
-> Zsh auto-clones its 4 plugins on first launch (`plugins.zsh`). Use `prompt-switch [old|default]` to toggle between the custom single-line Starship prompt and the simpler default prompt, and run `comp-refresh` anytime to regenerate CLI completions.
+> Zsh auto-clones its 5 plugins on first launch (`plugins.zsh`, including `fzf-tab`). Use `prompt-switch [old|default]` to toggle between the custom single-line Starship prompt and the simpler default prompt, and run `comp-refresh` anytime to regenerate CLI completions.
 
 ### 4. Link Shell Scripts
 

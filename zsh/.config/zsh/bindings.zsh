@@ -44,6 +44,9 @@ zvm_after_init() {
   # Ctrl+\ -> toggle autosuggestions (useful for screen recordings)
   bindkey '^\' autosuggest-toggle
 
+  # Re-enable fzf-tab after zsh-vi-mode resets keybindings
+  (( $+functions[enable-fzf-tab] )) && enable-fzf-tab
+
   # Up/Down -> history search by substring (^[[A/^[[B are up/down arrow escape codes)
   bindkey '^[[A' history-substring-search-up
   bindkey '^[[B' history-substring-search-down

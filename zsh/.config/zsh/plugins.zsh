@@ -24,6 +24,7 @@ zplugin-update() {
   done
 }
 
+_zplugin_load Aloxaf fzf-tab
 _zplugin_load zsh-users zsh-autosuggestions
 zle -N zsh-autosuggestions-accept autosuggest-accept 2>/dev/null || true
 _zplugin_load zsh-users zsh-history-substring-search
