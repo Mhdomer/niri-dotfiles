@@ -38,6 +38,7 @@ comp-refresh() {
   (( $+commands[dive] ))     && dive completion zsh > "$comp_dir/_dive"
   (( $+commands[xh] ))       && xh --generate complete-zsh > "$comp_dir/_xh"
   (( $+commands[trip] ))     && trip --generate zsh > "$comp_dir/_trip"
+  (( $+commands[zlib] ))     && zlib completion zsh > "$comp_dir/_zlib"
 
   rm -f "${XDG_CACHE_HOME:-$HOME/.cache}/zsh/zcompdump"*
   autoload -Uz compinit
