@@ -11,11 +11,17 @@ zstyle ':completion:*' matcher-list 'm:{a-zA-Z}={A-Za-z}' 'r:|[._-]=* r:|=*' 'l:
 zstyle ':completion:*' use-cache on
 zstyle ':completion:*' cache-path "$XDG_CACHE_HOME/zsh/zcompcache"
 
-zstyle ':fzf-tab:*' fzf-flags --height=50% --layout=reverse --border=rounded
+zstyle ':fzf-tab:*' fzf-flags --height=50% --layout=reverse --border=rounded --preview-window=right:55%:wrap:border-left
 zstyle ':fzf-tab:*' switch-group '<' '>'
 zstyle ':fzf-tab:complete:cd:*' fzf-preview 'eza -1 --color=always --icons=auto $realpath'
 zstyle ':fzf-tab:complete:__zoxide_z:*' fzf-preview 'eza -1 --color=always --icons=auto $realpath'
+zstyle ':fzf-tab:complete:(nvim|bat|eza|less):*' fzf-preview '[[ -d $realpath ]] && eza -1 --color=always --icons=auto $realpath || bat --color=always --style=numbers --line-range=:120 $realpath 2>/dev/null'
 zstyle ':fzf-tab:complete:kill:argument-rest' fzf-preview 'ps -p $word -o pid,ppid,user,%cpu,%mem,cmd --no-headers'
+zstyle ':fzf-tab:complete:systemctl-*:*' fzf-preview 'SYSTEMD_COLORS=1 systemctl status $word 2>/dev/null || SYSTEMD_COLORS=1 systemctl --user status $word 2>/dev/null'
+zstyle ':fzf-tab:complete:git-(checkout|switch):*' fzf-preview 'case "$group" in "modified file") git diff --color=always $word ;; *) git log --oneline --color=always -n 15 $word 2>/dev/null ;; esac'
+zstyle ':fzf-tab:complete:git-(diff|add|restore):*' fzf-preview 'git diff --color=always $word 2>/dev/null || bat --color=always --style=numbers --line-range=:120 $realpath 2>/dev/null'
+zstyle ':fzf-tab:complete:git-(show|log):*' fzf-preview 'git show --color=always --stat $word 2>/dev/null'
+zstyle ':fzf-tab:complete:(pacman|paru):*' fzf-preview 'pacman -Qi $word 2>/dev/null || pacman -Si $word 2>/dev/null'
 
 autoload -Uz bashcompinit && bashcompinit
 
