@@ -31,7 +31,7 @@ elif (( $+commands[aws_completer] )); then
   complete -C "$commands[aws_completer]" aws
 fi
 
-for _cmd in agy sops age age-keygen tectonic disktree graphify vanish-cam kiro-cli; do
+for _cmd in agy sops age age-keygen tectonic disktree graphify vanish-cam kiro-cli libreget glance terminal-browser; do
   (( $+commands[$_cmd] )) && compdef _gnu_generic "$_cmd"
 done
 unset _cmd
