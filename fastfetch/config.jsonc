@@ -1,5 +1,17 @@
 {
   "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/master/doc/json_schema.json",
+  "logo": {
+    "type": "file",
+    "source": "~/.config/fastfetch/kufic-ilm.txt",
+    "color": {
+      "1": "38;2;137;180;250"
+    },
+    "padding": {
+      "top": 4,
+      "left": 2,
+      "right": 4
+    }
+  },
   "display": {
     "separator": "  ",
     "color": {
