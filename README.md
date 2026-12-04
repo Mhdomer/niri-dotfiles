@@ -68,7 +68,7 @@ Tested and daily-driven on:
 | **Primary Shell** | [Zsh](https://www.zsh.org) (`ZDOTDIR`) | `zsh/.zshenv`, `zsh/.config/zsh/*.zsh` |
 | **Secondary Shell** | [Fish](https://fishshell.com) | `fish/config.fish`, `fish/functions/` |
 | **Prompt** | [Starship](https://starship.rs) | `zsh/.config/zsh/starship.toml`, `zsh/.config/starship.toml` |
-| **File Manager** | [Yazi](https://github.com/sxyazi/yazi) + [Dolphin](https://apps.kde.org/dolphin/) | `yazi/` |
+| **File Manager** | [Luciole](https://github.com/noctalia-dev/luciole) + [Yazi](https://github.com/sxyazi/yazi) | `yazi/` |
 | **Multiplexer** | [Zellij](https://zellij.dev) / [tmux](https://github.com/tmux/tmux) | `zellij/config.kdl`, `tmux/` |
 | **Video Player** | [MPV](https://mpv.io) (uosc overlay) | `mpv/mpv.conf` |
 | **Git & Containers** | [Lazygit](https://github.com/jesseduffield/lazygit) / [Lazydocker](https://github.com/jesseduffield/lazydocker) | `lazygit/config.yml`, `git/` |
@@ -109,7 +109,7 @@ Tested and daily-driven on:
 | :--- | :--- | :--- |
 | `Mod + Return` | Kitty Terminal | Opens terminal with Starship prompt |
 | `Mod + R` | Application Launcher | Noctalia app search and launcher |
-| `Mod + E` | File Manager | Opens Dolphin |
+| `Mod + E` | File Manager | Opens Luciole |
 | `Mod + Shift + E` | Emoji Picker | Noctalia emoji selection palette |
 | `Mod + B` | Web Browser | Launches Helium (or Firefox fallback) |
 | `Mod + O` | Obsidian | Launches personal notes vault |
