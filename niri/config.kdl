@@ -14,7 +14,7 @@ gestures {
 }
 
 layer-rule {
-  match namespace="^noctalia-overview*"
+  match namespace="^noctalia-(overview.*|backdrop)"
   place-within-backdrop true
 }
 
