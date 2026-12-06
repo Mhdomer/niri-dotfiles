@@ -1,6 +1,7 @@
 // ────────────── Startup Applications ──────────────
 // https://github.com/YaLTeR/niri/wiki/Configuration:-Miscellaneous#spawn-sh-at-startup
-    spawn-sh-at-startup "export PATH=\"$HOME/.local/bin:$PATH\"; qs -c noctalia-shell"
+    spawn-sh-at-startup "export PATH=\"$HOME/.local/bin:$PATH\"; noctalia"
+    // Rollback (v4): spawn-sh-at-startup "export PATH=\"$HOME/.local/bin:$PATH\"; qs -c noctalia-shell"
     spawn-sh-at-startup "xwayland-satellite"
     spawn-at-startup "copyq" "--start-server"
     spawn-at-startup "/usr/lib/polkit-kde-authentication-agent-1"
