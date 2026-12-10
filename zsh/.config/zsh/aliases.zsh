@@ -273,3 +273,21 @@ vmip() {
     virsh --connect qemu:///system domifaddr "$vm"
   done
 }
+
+if (( $+commands[thefuck] )); then
+  fuck() {
+    local TF_PYTHONIOENCODING="$PYTHONIOENCODING"
+    export TF_SHELL=zsh
+    export TF_ALIAS=fuck
+    TF_SHELL_ALIASES=$(alias)
+    export TF_SHELL_ALIASES
+    TF_HISTORY="$(fc -ln -10)"
+    export TF_HISTORY
+    export PYTHONIOENCODING=utf-8
+    local TF_CMD
+    TF_CMD=$(thefuck THEFUCK_ARGUMENT_PLACEHOLDER "$@") && eval "$TF_CMD"
+    unset TF_HISTORY
+    export PYTHONIOENCODING="$TF_PYTHONIOENCODING"
+    [[ -n "$TF_CMD" ]] && print -s "$TF_CMD"
+  }
+fi
