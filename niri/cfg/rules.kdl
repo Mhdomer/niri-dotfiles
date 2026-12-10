@@ -126,6 +126,26 @@
         default-window-height { fixed 920; }
     }
 
+    // Spotify frosted glass window (Niri 26.04 ext-background-effects + Spicetify Catppuccin Mocha)
+    window-rule {
+        match app-id=r#"(?i)^spotify$"#
+        opacity 0.88
+        background-effect {
+            blur true
+            xray false
+        }
+    }
+
+    // Spotify frosted glass window (Niri 26.04 ext-background-effects + Spicetify Catppuccin Mocha)
+    window-rule {
+        match app-id=r#"(?i)^spotify$"#
+        opacity 0.88
+        background-effect {
+            blur true
+            xray false
+        }
+    }
+
     // Noctalia v5 glass blur (Niri 26.04 ext-background-effects, xray false avoids wallpaper corner artifacts)
     // Flat zero-blur fallback: replace these two layer-rules with:
     //   layer-rule { match namespace="^noctalia-"; background-effect { blur false; }; }
