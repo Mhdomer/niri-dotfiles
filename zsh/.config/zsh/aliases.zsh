@@ -98,6 +98,7 @@ alias quiet="powerprofilesctl set power-saver && echo '🤫 Switched to Quiet (C
 alias balanced="powerprofilesctl set balanced && echo '⚖️ Switched to Balanced'"
 alias perf="powerprofilesctl set performance && echo '🚀 Switched to Performance (Full Boost)'"
 alias temps="watch -n 1 'sensors 2>/dev/null | grep -E \"(Tctl|edge|temp1)\"; nvidia-smi --query-gpu=temperature.gpu,power.draw --format=csv,noheader 2>/dev/null'"
+alias fix-dp3="niri msg output DP-3 mode 1920x1080@60.000 && sleep 0.5 && niri msg output DP-3 mode 1920x1080@99.930"
 
 # =========================================================
 # Modern Kitty Tools
