@@ -175,7 +175,7 @@ These utilities are defined across `zsh/.config/zsh/` (`aliases.zsh`, `prompt.zs
 | `comp-refresh` | Regenerates static Zsh completions in `~/.config/zsh/completions/` and rebuilds `zcompdump` + `zcompdump.zwc`. |
 | `wifi-networks` | Scans local Wi-Fi networks and prints a table grouped by frequency (2.4, 5, 6 GHz). |
 | `clean` | Cleans pacman cache, paru cache, pip, cargo, docker, and displays free disk space via `duf`. |
-| `mem [N\|app]` | Prints RAM overview, GPU shared (GTT) and kernel breakdown, and top memory consumers grouped by app using PSS (`-p` per-PID, `-w` watch). |
+| `mem [N\|app]` | Prints RAM overview, GPU shared (GTT) and kernel breakdown, top memory consumers grouped by app using PSS, and safe kill/stop mode (`-k`, `-p`, `-w`). |
 | `pkgdiff <file>` | Compares a modified system file against the clean upstream package version. |
 | `slay` | Detects and terminates runaway processes consuming more than 90% CPU. |
 | `zombies` | Finds zombie processes and prints their parent PID for cleanup. |

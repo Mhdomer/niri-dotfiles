@@ -9,6 +9,7 @@ import os
 import pwd
 import re
 import signal
+import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
@@ -42,6 +43,27 @@ HELPER_PROCESSES = {
     "xdg-dbus-proxy",
 }
 
+PROTECTED_APPS = {
+    "niri",
+    "noctalia",
+    "systemd",
+    "dbus-broker",
+    "dbus-daemon",
+    "pipewire",
+    "wireplumber",
+    "kitty",
+    "zsh",
+    "fish",
+    "bash",
+    "sshd",
+    "networkmanager",
+    "polkitd",
+    "polkit-kde-auth",
+    "containerd",
+    "dockerd",
+    "tailscaled",
+}
+
 
 class Palette:
     def __init__(self, enabled: bool) -> None:
@@ -67,6 +89,7 @@ class ProcInfo:
     exe_name: str
     cgroup_unit: str
     is_docker: bool
+    is_user_service: bool
     mem_kib: int
     rss_kib: int
     swap_kib: int
@@ -85,6 +108,7 @@ class AppGroup:
     has_rss_fallback: bool = False
     users: set = field(default_factory=set)
     hints: set = field(default_factory=set)
+    procs: list = field(default_factory=list)
     top_proc_mem: int = 0
     top_proc_cmd: str = ""
     top_pid: int = 0
@@ -154,13 +178,13 @@ def read_zram_mem_kib() -> tuple[int, int]:
     return orig_bytes // 1024, used_bytes // 1024
 
 
-def parse_cgroup(pid: int) -> tuple[str, bool]:
-    """Extract systemd service unit or Docker container scope from cgroup v2."""
+def parse_cgroup(pid: int) -> tuple[str, bool, bool]:
+    """Extract (unit_label, is_docker, is_user_service) from cgroup v2."""
     try:
         with open(f"/proc/{pid}/cgroup", "r", encoding="utf-8") as fh:
             raw = fh.read().strip()
     except OSError:
-        return "", False
+        return "", False, False
 
     for line in raw.splitlines():
         parts = line.split(":", 2)
@@ -173,12 +197,12 @@ def parse_cgroup(pid: int) -> tuple[str, bool]:
         leaf = segments[-1]
         if leaf.startswith("docker-") and leaf.endswith(".scope"):
             cid = leaf[len("docker-") : -len(".scope")][:12]
-            return f"docker:{cid}", True
+            return f"docker:{cid}", True, False
         if leaf.endswith(".service"):
-            return leaf, False
+            return leaf, False, "/user.slice/" in path
         if leaf.startswith("app-") and leaf.endswith(".scope"):
-            return leaf, False
-    return "", False
+            return leaf, False, False
+    return "", False, False
 
 
 def extract_app_label(proc: ProcInfo, by_pid: dict[int, ProcInfo], depth: int = 0) -> tuple[str, str]:
@@ -300,7 +324,7 @@ def scan_processes() -> list[ProcInfo]:
 
         mem_kib = pss_kib if pss_kib is not None else rss_kib
         eff_swap = swap_pss_kib if swap_pss_kib is not None else swap_kib
-        cgroup_unit, is_docker = parse_cgroup(pid)
+        cgroup_unit, is_docker, is_user_service = parse_cgroup(pid)
 
         procs.append(
             ProcInfo(
@@ -312,6 +336,7 @@ def scan_processes() -> list[ProcInfo]:
                 exe_name=exe_name,
                 cgroup_unit=cgroup_unit,
                 is_docker=is_docker,
+                is_user_service=is_user_service,
                 mem_kib=mem_kib,
                 rss_kib=rss_kib,
                 swap_kib=eff_swap,
@@ -346,7 +371,33 @@ def truncate(text: str, max_len: int) -> str:
     return text[: max_len - 3] + "..."
 
 
-def render(args: argparse.Namespace, pal: Palette) -> None:
+def build_app_groups(procs: list[ProcInfo]) -> list[AppGroup]:
+    groups: dict[str, AppGroup] = {}
+    for p in procs:
+        g = groups.get(p.app_name)
+        if g is None:
+            g = AppGroup(name=p.app_name)
+            groups[p.app_name] = g
+        g.mem_kib += p.mem_kib
+        g.rss_kib += p.rss_kib
+        g.swap_kib += p.swap_kib
+        g.count += 1
+        g.procs.append(p)
+        if not p.used_pss:
+            g.has_rss_fallback = True
+        g.users.add(p.user)
+        if p.cgroup_unit and (p.cgroup_unit.endswith(".service") or p.is_docker):
+            g.hints.add(p.cgroup_unit)
+        elif p.source_hint and p.source_hint != p.user:
+            g.hints.add(p.source_hint)
+        if p.mem_kib >= g.top_proc_mem:
+            g.top_proc_mem = p.mem_kib
+            g.top_proc_cmd = p.cmdline or p.comm
+            g.top_pid = p.pid
+    return sorted(groups.values(), key=lambda g: g.mem_kib, reverse=True)
+
+
+def render(args: argparse.Namespace, pal: Palette) -> tuple[list[ProcInfo], list[AppGroup]]:
     meminfo = read_meminfo()
     total_kib = meminfo.get("MemTotal", 1)
     free_kib = meminfo.get("MemFree", 0)
@@ -428,7 +479,7 @@ def render(args: argparse.Namespace, pal: Palette) -> None:
         )
         print_proc_table(shown, total_kib, pal)
         print_footer(any_fallback, pal)
-        return
+        return procs, []
 
     if args.procs:
         procs.sort(key=lambda p: p.mem_kib, reverse=True)
@@ -437,31 +488,9 @@ def render(args: argparse.Namespace, pal: Palette) -> None:
         print(f"{pal.bold}TOP {len(shown)} INDIVIDUAL PROCESSES{pal.reset} (of {len(procs)} active)")
         print_proc_table(shown, total_kib, pal)
         print_footer(any_fallback, pal)
-        return
+        return procs, []
 
-    groups: dict[str, AppGroup] = {}
-    for p in procs:
-        g = groups.get(p.app_name)
-        if g is None:
-            g = AppGroup(name=p.app_name)
-            groups[p.app_name] = g
-        g.mem_kib += p.mem_kib
-        g.rss_kib += p.rss_kib
-        g.swap_kib += p.swap_kib
-        g.count += 1
-        if not p.used_pss:
-            g.has_rss_fallback = True
-        g.users.add(p.user)
-        if p.cgroup_unit and (p.cgroup_unit.endswith(".service") or p.is_docker):
-            g.hints.add(p.cgroup_unit)
-        elif p.source_hint and p.source_hint != p.user:
-            g.hints.add(p.source_hint)
-        if p.mem_kib >= g.top_proc_mem:
-            g.top_proc_mem = p.mem_kib
-            g.top_proc_cmd = p.cmdline or p.comm
-            g.top_pid = p.pid
-
-    ordered = sorted(groups.values(), key=lambda g: g.mem_kib, reverse=True)
+    ordered = build_app_groups(procs)
     if args.all:
         shown_groups = [g for g in ordered if g.mem_kib >= 10 * 1024] or ordered
     else:
@@ -472,7 +501,7 @@ def render(args: argparse.Namespace, pal: Palette) -> None:
 
     print(
         f"{pal.bold}TOP {len(shown_groups)} MEMORY CONSUMERS (GROUPED BY APP){pal.reset}  "
-        f"{pal.dim}[showing {format_kib(shown_sum)} of {format_kib(tracked_kib)} across {len(groups)} apps / {len(procs)} procs]{pal.reset}"
+        f"{pal.dim}[showing {format_kib(shown_sum)} of {format_kib(tracked_kib)} across {len(ordered)} apps / {len(procs)} procs]{pal.reset}"
     )
     print(
         f"{pal.dim}{'#':>2}  {'APP':<22} {'PROCS':>5}  {'RAM':>10}  {'%':>5}  {'SWAP':>8}  "
@@ -511,6 +540,7 @@ def render(args: argparse.Namespace, pal: Palette) -> None:
         )
 
     print_footer(any_fallback, pal)
+    return procs, shown_groups
 
 
 def print_proc_table(procs: list[ProcInfo], total_kib: int, pal: Palette) -> None:
@@ -545,10 +575,218 @@ def print_footer(any_fallback: bool, pal: Palette) -> None:
     notes = []
     if any_fallback:
         notes.append("* RSS fallback for non-owned/system daemons (run 'sudo mem' for exact PSS)")
-    notes.append("Tips: 'mem 20' top 20 | 'mem -p' per-PID | 'mem <app>' inspect app | 'mem -w' live watch")
+    notes.append(
+        "Tips: 'mem 20' top 20 | 'mem -p' per-PID | 'mem <app>' inspect | 'mem -k [app|PID]' kill | 'mem -w' watch"
+    )
     print()
     for note in notes:
         print(f"{pal.dim}{note}{pal.reset}")
+
+
+def ancestor_pids(procs: list[ProcInfo]) -> set[int]:
+    by_pid = {p.pid: p for p in procs}
+    chain: set[int] = set()
+    cur = os.getpid()
+    while cur > 1 and cur not in chain:
+        chain.add(cur)
+        parent = by_pid.get(cur)
+        if parent is None:
+            break
+        cur = parent.ppid
+    return chain
+
+
+def pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def execute_kill(
+    label: str,
+    target_procs: list[ProcInfo],
+    all_procs: list[ProcInfo],
+    force: bool,
+    pal: Palette,
+) -> int:
+    ancestors = ancestor_pids(all_procs)
+    safe_procs = [p for p in target_procs if p.pid != os.getpid()]
+    if not safe_procs:
+        print(f"{pal.red}No killable processes matched '{label}'.{pal.reset}")
+        return 1
+
+    total_mem = sum(p.mem_kib for p in safe_procs)
+    docker_ids = sorted({p.cgroup_unit.split(":", 1)[1] for p in safe_procs if p.is_docker and ":" in p.cgroup_unit})
+    svc_units = sorted({(p.cgroup_unit, p.is_user_service) for p in safe_procs if p.cgroup_unit.endswith(".service")})
+    hits_ancestor = any(p.pid in ancestors for p in safe_procs)
+    is_protected = hits_ancestor or label.lower() in PROTECTED_APPS or any(
+        p.app_name.lower() in PROTECTED_APPS for p in safe_procs
+    )
+
+    if len(docker_ids) == 1 and all(p.is_docker for p in safe_procs):
+        action_desc = f"docker stop {docker_ids[0]}"
+        mode = "docker"
+    elif len(svc_units) == 1 and all(p.cgroup_unit == svc_units[0][0] for p in safe_procs):
+        unit_name, is_user = svc_units[0]
+        action_desc = f"systemctl --user stop {unit_name}" if is_user else f"sudo systemctl stop {unit_name}"
+        mode = "user_service" if is_user else "system_service"
+    else:
+        sig_label = "SIGKILL (-9)" if force else "SIGTERM (-15, then optional -9)"
+        action_desc = f"{sig_label} to {len(safe_procs)} PID(s)"
+        mode = "signal"
+
+    print()
+    print(f"{pal.bold}TARGET:{pal.reset} {pal.cyan}{label}{pal.reset} ({len(safe_procs)} proc(s), {format_kib(total_mem)})")
+    print(f"{pal.bold}ACTION:{pal.reset} {action_desc}")
+    if mode == "signal":
+        pid_preview = ", ".join(str(p.pid) for p in safe_procs[:8])
+        if len(safe_procs) > 8:
+            pid_preview += f", ... (+{len(safe_procs) - 8} more)"
+        print(f"{pal.dim}PIDs: {pid_preview}{pal.reset}")
+
+    if is_protected:
+        print(
+            f"{pal.red}{pal.bold}WARNING:{pal.reset} {pal.red}'{label}' is a core desktop, shell, or system component.{pal.reset}"
+        )
+        prompt = "Type 'yes' to confirm stopping it: "
+        expected = "yes"
+    else:
+        prompt = "Proceed? [y/N]: "
+        expected = "y"
+
+    try:
+        answer = input(prompt).strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        print("\nCancelled.")
+        return 0
+
+    if (expected == "yes" and answer != "yes") or (expected == "y" and answer not in ("y", "yes")):
+        print("Cancelled.")
+        return 0
+
+    if mode == "docker":
+        cid = docker_ids[0]
+        res = subprocess.run(["docker", "stop", cid], check=False)
+        if res.returncode == 0:
+            print(f"{pal.green}Stopped container {cid} (~{format_kib(total_mem)} freed).{pal.reset}")
+        return res.returncode
+
+    if mode == "user_service":
+        unit_name = svc_units[0][0]
+        res = subprocess.run(["systemctl", "--user", "stop", unit_name], check=False)
+        if res.returncode == 0:
+            print(f"{pal.green}Stopped user service {unit_name} (~{format_kib(total_mem)} freed).{pal.reset}")
+        return res.returncode
+
+    if mode == "system_service":
+        unit_name = svc_units[0][0]
+        res = subprocess.run(["sudo", "systemctl", "stop", unit_name], check=False)
+        if res.returncode == 0:
+            print(f"{pal.green}Stopped system service {unit_name} (~{format_kib(total_mem)} freed).{pal.reset}")
+        return res.returncode
+
+    sig = signal.SIGKILL if force else signal.SIGTERM
+    pids = [p.pid for p in safe_procs]
+    denied: list[int] = []
+    for pid in pids:
+        try:
+            os.kill(pid, sig)
+        except ProcessLookupError:
+            pass
+        except PermissionError:
+            denied.append(pid)
+
+    if denied:
+        print(f"{pal.red}Permission denied for PID(s): {', '.join(map(str, denied))}. Retry with 'sudo mem -k {label}'.{pal.reset}")
+        return 1
+
+    if force:
+        print(f"{pal.green}Sent SIGKILL to {len(pids)} PID(s) of '{label}' (~{format_kib(total_mem)}).{pal.reset}")
+        return 0
+
+    deadline = time.time() + 1.8
+    alive = [pid for pid in pids if pid_alive(pid)]
+    while alive and time.time() < deadline:
+        time.sleep(0.15)
+        alive = [pid for pid in alive if pid_alive(pid)]
+
+    if not alive:
+        print(f"{pal.green}Closed '{label}' cleanly (~{format_kib(total_mem)} freed).{pal.reset}")
+        return 0
+
+    print(f"{pal.yellow}{len(alive)} PID(s) still running after SIGTERM: {', '.join(map(str, alive))}{pal.reset}")
+    try:
+        esc = input("Force kill with SIGKILL (-9)? [y/N]: ").strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        print("\nLeft running.")
+        return 0
+    if esc in ("y", "yes"):
+        for pid in alive:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        print(f"{pal.green}Force-killed remaining PID(s) of '{label}'.{pal.reset}")
+    return 0
+
+
+def handle_kill_mode(args: argparse.Namespace, pal: Palette) -> int:
+    procs, shown_groups = render(args, pal) if args.kill == "__INTERACTIVE__" else (scan_processes(), [])
+    target = args.kill
+
+    if target == "__INTERACTIVE__":
+        print()
+        try:
+            choice = input(f"{pal.bold}Kill # (1-{len(shown_groups)}), app name, or PID (q to quit): {pal.reset}").strip()
+        except (EOFError, KeyboardInterrupt):
+            print("\nCancelled.")
+            return 0
+        if not choice or choice.lower() in ("q", "quit", "exit"):
+            return 0
+        target = choice
+
+    if target.isdigit():
+        num = int(target)
+        if shown_groups and 1 <= num <= len(shown_groups):
+            grp = shown_groups[num - 1]
+            return execute_kill(grp.name, grp.procs, procs, args.force, pal)
+        pid_match = [p for p in procs if p.pid == num]
+        if pid_match:
+            p = pid_match[0]
+            return execute_kill(f"{p.app_name} (PID {p.pid})", pid_match, procs, args.force, pal)
+        print(f"{pal.red}No active process or list row matched '{target}'.{pal.reset}")
+        return 1
+
+    groups = build_app_groups(procs)
+    q = target.lower()
+    exact = [g for g in groups if g.name.lower() == q]
+    if exact:
+        return execute_kill(exact[0].name, exact[0].procs, procs, args.force, pal)
+
+    partial = [g for g in groups if q in g.name.lower() or any(q in h.lower() for h in g.hints)]
+    if len(partial) == 1:
+        return execute_kill(partial[0].name, partial[0].procs, procs, args.force, pal)
+    if len(partial) > 1:
+        print(f"{pal.yellow}Multiple apps matched '{target}':{pal.reset}")
+        for idx, g in enumerate(partial, 1):
+            print(f"  {idx}. {g.name:<22} ({g.count} procs, {format_kib(g.mem_kib)})")
+        try:
+            pick = input(f"Pick # (1-{len(partial)}) or q to cancel: ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print("\nCancelled.")
+            return 0
+        if pick.isdigit() and 1 <= int(pick) <= len(partial):
+            grp = partial[int(pick) - 1]
+            return execute_kill(grp.name, grp.procs, procs, args.force, pal)
+        print("Cancelled.")
+        return 0
+
+    print(f"{pal.red}No running app matched '{target}'. Run 'mem' to see exact app names.{pal.reset}")
+    return 1
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
@@ -566,6 +804,16 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("-a", "--all", action="store_true", help="Show all apps >= 10 MiB (or all processes with -p)")
     parser.add_argument("-g", "--grep", dest="filter", default="", help="Filter processes by app, command, user, or unit name")
     parser.add_argument(
+        "-k",
+        "--kill",
+        nargs="?",
+        const="__INTERACTIVE__",
+        default=None,
+        metavar="APP|PID",
+        help="Interactively pick a row to stop/kill, or target an app/service/container/PID directly",
+    )
+    parser.add_argument("-f", "--force", action="store_true", help="With -k, send SIGKILL (-9) immediately instead of SIGTERM")
+    parser.add_argument(
         "-w",
         "--watch",
         nargs="?",
@@ -577,7 +825,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 
     args = parser.parse_args(argv)
     if args.target:
-        if args.target.isdigit():
+        if args.kill == "__INTERACTIVE__":
+            args.kill = args.target
+        elif args.target.isdigit():
             args.top = max(1, int(args.target))
         elif not args.filter:
             args.filter = args.target
@@ -588,6 +838,9 @@ def main() -> int:
     args = parse_args(sys.argv[1:])
     use_color = sys.stdout.isatty() and not args.no_color and "NO_COLOR" not in os.environ
     pal = Palette(use_color)
+
+    if args.kill is not None:
+        return handle_kill_mode(args, pal)
 
     if args.watch is not None:
         interval = max(0.5, args.watch)
