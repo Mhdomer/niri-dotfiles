@@ -1,0 +1,609 @@
+#!/usr/bin/env python3
+"""
+mem: Inspect top RAM consumers grouped by app or process, with true PSS
+accounting, systemd/Docker unit attribution, and GPU/kernel breakdown.
+"""
+
+import argparse
+import os
+import pwd
+import re
+import signal
+import sys
+import time
+from dataclasses import dataclass, field
+
+
+GENERIC_RUNTIMES = {
+    "node",
+    "node-mainthread",
+    "python",
+    "python3",
+    "java",
+    "beam.smp",
+    "ruby",
+    "perl",
+    "php",
+    "bash",
+    "sh",
+    "zsh",
+    "fish",
+    "electron",
+    "dotnet",
+}
+
+HELPER_PROCESSES = {
+    "webkitwebproces",
+    "webkitnetworkpr",
+    "webkitgpuproces",
+    "qtwebengineproc",
+    "chrome_crashpad",
+    "crashpad_handle",
+    "xdg-dbus-proxy",
+}
+
+
+class Palette:
+    def __init__(self, enabled: bool) -> None:
+        self.enabled = enabled
+        self.reset = "\033[0m" if enabled else ""
+        self.bold = "\033[1m" if enabled else ""
+        self.dim = "\033[2m" if enabled else ""
+        self.cyan = "\033[36m" if enabled else ""
+        self.green = "\033[32m" if enabled else ""
+        self.yellow = "\033[33m" if enabled else ""
+        self.red = "\033[31m" if enabled else ""
+        self.magenta = "\033[35m" if enabled else ""
+        self.blue = "\033[34m" if enabled else ""
+
+
+@dataclass
+class ProcInfo:
+    pid: int
+    ppid: int
+    user: str
+    comm: str
+    cmdline: str
+    exe_name: str
+    cgroup_unit: str
+    is_docker: bool
+    mem_kib: int
+    rss_kib: int
+    swap_kib: int
+    used_pss: bool
+    app_name: str = ""
+    source_hint: str = ""
+
+
+@dataclass
+class AppGroup:
+    name: str
+    mem_kib: int = 0
+    rss_kib: int = 0
+    swap_kib: int = 0
+    count: int = 0
+    has_rss_fallback: bool = False
+    users: set = field(default_factory=set)
+    hints: set = field(default_factory=set)
+    top_proc_mem: int = 0
+    top_proc_cmd: str = ""
+    top_pid: int = 0
+
+
+def format_kib(kib: int) -> str:
+    if kib >= 1024 * 1024:
+        return f"{kib / (1024 * 1024):.2f} GiB"
+    if kib >= 1024:
+        return f"{kib / 1024:.1f} MiB"
+    return f"{kib} KiB"
+
+
+def read_meminfo() -> dict[str, int]:
+    data: dict[str, int] = {}
+    try:
+        with open("/proc/meminfo", "r", encoding="utf-8") as fh:
+            for line in fh:
+                if ":" not in line:
+                    continue
+                key, rest = line.split(":", 1)
+                parts = rest.strip().split()
+                if parts and parts[0].isdigit():
+                    data[key] = int(parts[0])
+    except OSError:
+        pass
+    return data
+
+
+def read_gpu_gtt_kib() -> int:
+    """Sum AMD/DRM shared system RAM (GTT) across all DRM cards."""
+    total_bytes = 0
+    drm_root = "/sys/class/drm"
+    try:
+        for entry in os.listdir(drm_root):
+            if not re.fullmatch(r"card\d+", entry):
+                continue
+            path = os.path.join(drm_root, entry, "device", "mem_info_gtt_used")
+            if os.path.isfile(path):
+                try:
+                    with open(path, "r", encoding="utf-8") as fh:
+                        total_bytes += int(fh.read().strip())
+                except (OSError, ValueError):
+                    pass
+    except OSError:
+        pass
+    return total_bytes // 1024
+
+
+def read_zram_mem_kib() -> tuple[int, int]:
+    """Return (orig_data_kib, physical_mem_used_kib) across active zram devices."""
+    orig_bytes = 0
+    used_bytes = 0
+    try:
+        for entry in os.listdir("/sys/block"):
+            if not entry.startswith("zram"):
+                continue
+            stat_path = f"/sys/block/{entry}/mm_stat"
+            if os.path.isfile(stat_path):
+                with open(stat_path, "r", encoding="utf-8") as fh:
+                    parts = fh.read().split()
+                    if len(parts) >= 3:
+                        orig_bytes += int(parts[0])
+                        used_bytes += int(parts[2])
+    except (OSError, ValueError):
+        pass
+    return orig_bytes // 1024, used_bytes // 1024
+
+
+def parse_cgroup(pid: int) -> tuple[str, bool]:
+    """Extract systemd service unit or Docker container scope from cgroup v2."""
+    try:
+        with open(f"/proc/{pid}/cgroup", "r", encoding="utf-8") as fh:
+            raw = fh.read().strip()
+    except OSError:
+        return "", False
+
+    for line in raw.splitlines():
+        parts = line.split(":", 2)
+        if len(parts) < 3:
+            continue
+        path = parts[2]
+        segments = [seg for seg in path.split("/") if seg]
+        if not segments:
+            continue
+        leaf = segments[-1]
+        if leaf.startswith("docker-") and leaf.endswith(".scope"):
+            cid = leaf[len("docker-") : -len(".scope")][:12]
+            return f"docker:{cid}", True
+        if leaf.endswith(".service"):
+            return leaf, False
+        if leaf.startswith("app-") and leaf.endswith(".scope"):
+            return leaf, False
+    return "", False
+
+
+def extract_app_label(proc: ProcInfo, by_pid: dict[int, ProcInfo], depth: int = 0) -> tuple[str, str]:
+    comm = proc.comm
+    comm_low = comm.lower()
+    cmdline = proc.cmdline
+    unit = proc.cgroup_unit
+
+    if comm_low in HELPER_PROCESSES and depth < 5 and proc.ppid in by_pid:
+        parent = by_pid[proc.ppid]
+        if parent.pid > 1 and parent.pid != proc.pid:
+            return extract_app_label(parent, by_pid, depth + 1)
+
+    if "/opt/antigravity/" in cmdline.lower():
+        return "antigravity", proc.user
+
+    if comm_low.startswith("handy"):
+        return "handy", "voice-to-text"
+
+    if proc.is_docker:
+        base = "node" if comm_low == "node-mainthread" else comm
+        return f"docker/{base}", unit
+
+    if unit.endswith(".service"):
+        svc_base = unit[: -len(".service")]
+        if comm_low in GENERIC_RUNTIMES or svc_base in cmdline.lower():
+            return svc_base, unit
+        return comm, unit
+
+    if proc.exe_name and comm_low in ("main", "thread", "worker", "isolated web co"):
+        comm = proc.exe_name
+
+    if comm_low == "node-mainthread":
+        comm = "node"
+
+    hint = proc.user
+    if comm.lower() in GENERIC_RUNTIMES and cmdline:
+        tokens = cmdline.split()
+        script_hint = ""
+        for tok in tokens[1:]:
+            if not tok.startswith("-"):
+                script_hint = tok
+                break
+        if script_hint:
+            if len(script_hint) > 28:
+                script_hint = "..." + script_hint[-25:]
+            hint = f"{proc.user} ({script_hint})"
+
+    return comm, hint
+
+
+def scan_processes() -> list[ProcInfo]:
+    uid_cache: dict[int, str] = {}
+    procs: list[ProcInfo] = []
+
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        pid = int(entry)
+        try:
+            with open(f"/proc/{pid}/status", "r", encoding="utf-8") as fh:
+                status_text = fh.read()
+        except OSError:
+            continue
+
+        comm = ""
+        ppid = 0
+        uid = -1
+        rss_kib = 0
+        swap_kib = 0
+
+        for line in status_text.splitlines():
+            if line.startswith("Name:"):
+                comm = line.split(":", 1)[1].strip()
+            elif line.startswith("PPid:"):
+                ppid = int(line.split(":", 1)[1].strip())
+            elif line.startswith("Uid:"):
+                uid = int(line.split(":", 1)[1].split()[0])
+            elif line.startswith("VmRSS:"):
+                rss_kib = int(line.split(":", 1)[1].split()[0])
+            elif line.startswith("VmSwap:"):
+                swap_kib = int(line.split(":", 1)[1].split()[0])
+
+        if rss_kib == 0 and swap_kib == 0:
+            continue
+
+        if uid not in uid_cache:
+            try:
+                uid_cache[uid] = pwd.getpwuid(uid).pw_name
+            except KeyError:
+                uid_cache[uid] = str(uid)
+        user = uid_cache[uid]
+
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as fh:
+                raw_cmd = fh.read()
+            cmdline = raw_cmd.replace(b"\x00", b" ").decode("utf-8", "replace").strip()
+        except OSError:
+            cmdline = ""
+
+        exe_name = ""
+        try:
+            exe_path = os.readlink(f"/proc/{pid}/exe")
+            exe_name = os.path.basename(exe_path.split(" (deleted)")[0])
+        except OSError:
+            pass
+
+        pss_kib: int | None = None
+        swap_pss_kib: int | None = None
+        try:
+            with open(f"/proc/{pid}/smaps_rollup", "r", encoding="utf-8") as fh:
+                for line in fh:
+                    if line.startswith("Pss:"):
+                        pss_kib = int(line.split()[1])
+                    elif line.startswith("SwapPss:"):
+                        swap_pss_kib = int(line.split()[1])
+        except OSError:
+            pass
+
+        mem_kib = pss_kib if pss_kib is not None else rss_kib
+        eff_swap = swap_pss_kib if swap_pss_kib is not None else swap_kib
+        cgroup_unit, is_docker = parse_cgroup(pid)
+
+        procs.append(
+            ProcInfo(
+                pid=pid,
+                ppid=ppid,
+                user=user,
+                comm=comm,
+                cmdline=cmdline,
+                exe_name=exe_name,
+                cgroup_unit=cgroup_unit,
+                is_docker=is_docker,
+                mem_kib=mem_kib,
+                rss_kib=rss_kib,
+                swap_kib=eff_swap,
+                used_pss=pss_kib is not None,
+            )
+        )
+
+    by_pid = {p.pid: p for p in procs}
+    for p in procs:
+        p.app_name, p.source_hint = extract_app_label(p, by_pid)
+
+    return procs
+
+
+def make_bar(value: int, scale_max: int, width: int, pal: Palette, pct_of_total: float) -> str:
+    if scale_max <= 0:
+        filled = 0
+    else:
+        filled = min(width, max(0, int(round((value / scale_max) * width))))
+    if pct_of_total >= 10.0:
+        color = pal.red
+    elif pct_of_total >= 4.0:
+        color = pal.yellow
+    else:
+        color = pal.cyan
+    return f"{color}{'#' * filled}{pal.dim}{'.' * (width - filled)}{pal.reset}"
+
+
+def truncate(text: str, max_len: int) -> str:
+    if len(text) <= max_len:
+        return text
+    return text[: max_len - 3] + "..."
+
+
+def render(args: argparse.Namespace, pal: Palette) -> None:
+    meminfo = read_meminfo()
+    total_kib = meminfo.get("MemTotal", 1)
+    free_kib = meminfo.get("MemFree", 0)
+    avail_kib = meminfo.get("MemAvailable", 0)
+    buffers_kib = meminfo.get("Buffers", 0)
+    cached_kib = meminfo.get("Cached", 0)
+    sreclaim_kib = meminfo.get("SReclaimable", 0)
+    sunreclaim_kib = meminfo.get("SUnreclaim", 0)
+    kstack_kib = meminfo.get("KernelStack", 0)
+    pagetables_kib = meminfo.get("PageTables", 0)
+    percpu_kib = meminfo.get("Percpu", 0)
+    shmem_kib = meminfo.get("Shmem", 0)
+    swap_total_kib = meminfo.get("SwapTotal", 0)
+    swap_free_kib = meminfo.get("SwapFree", 0)
+    swap_used_kib = max(0, swap_total_kib - swap_free_kib)
+
+    # Match procps free(1) "used" calculation
+    buff_cache_kib = buffers_kib + cached_kib + sreclaim_kib
+    used_kib = max(0, total_kib - free_kib - buff_cache_kib)
+    used_pct = (used_kib / total_kib) * 100.0
+    avail_pct = (avail_kib / total_kib) * 100.0
+
+    gtt_kib = read_gpu_gtt_kib()
+    zram_orig_kib, zram_phys_kib = read_zram_mem_kib()
+    kernel_kib = sunreclaim_kib + kstack_kib + pagetables_kib + percpu_kib + zram_phys_kib
+
+    procs = scan_processes()
+    tracked_kib = sum(p.mem_kib for p in procs)
+    any_fallback = any(not p.used_pss for p in procs)
+
+    used_color = pal.red if used_pct >= 80 else (pal.yellow if used_pct >= 55 else pal.green)
+
+    print(
+        f"{pal.bold}MEMORY OVERVIEW{pal.reset}  "
+        f"Total: {pal.bold}{format_kib(total_kib)}{pal.reset}  |  "
+        f"Used: {used_color}{pal.bold}{format_kib(used_kib)} ({used_pct:.1f}%){pal.reset}  |  "
+        f"Available: {pal.green}{format_kib(avail_kib)} ({avail_pct:.1f}%){pal.reset}  |  "
+        f"Cache: {pal.dim}{format_kib(buff_cache_kib)}{pal.reset}"
+    )
+
+    swap_str = f"Swap: {format_kib(swap_used_kib)} / {format_kib(swap_total_kib)}"
+    if zram_orig_kib > 0:
+        swap_str += f" (zram physical: {format_kib(zram_phys_kib)})"
+
+    breakdown_parts = [
+        f"Apps: {pal.cyan}{format_kib(tracked_kib)}{pal.reset}",
+        f"Kernel/Slab: {pal.magenta}{format_kib(kernel_kib)}{pal.reset}",
+        f"Shmem/tmpfs: {pal.dim}{format_kib(shmem_kib)}{pal.reset}",
+    ]
+    if gtt_kib > 0:
+        breakdown_parts.insert(1, f"GPU Shared (GTT): {pal.yellow}{format_kib(gtt_kib)}{pal.reset}")
+
+    print(f"  Breakdown: {'  |  '.join(breakdown_parts)}")
+    print(f"  {pal.dim}{swap_str}{pal.reset}")
+    print()
+
+    query = args.filter.lower() if args.filter else ""
+    if query:
+        self_pid = os.getpid()
+        filtered = [
+            p
+            for p in procs
+            if p.pid != self_pid
+            and (
+                query in p.app_name.lower()
+                or query in p.comm.lower()
+                or query in p.cmdline.lower()
+                or query in p.cgroup_unit.lower()
+                or query in p.user.lower()
+            )
+        ]
+        filtered.sort(key=lambda p: p.mem_kib, reverse=True)
+        match_total = sum(p.mem_kib for p in filtered)
+        limit = len(filtered) if args.all else args.top
+        shown = filtered[:limit]
+        print(
+            f"{pal.bold}MATCHING PROCESSES FOR '{args.filter}'{pal.reset} "
+            f"({len(filtered)} procs, total {pal.cyan}{format_kib(match_total)}{pal.reset})"
+        )
+        print_proc_table(shown, total_kib, pal)
+        print_footer(any_fallback, pal)
+        return
+
+    if args.procs:
+        procs.sort(key=lambda p: p.mem_kib, reverse=True)
+        limit = len(procs) if args.all else args.top
+        shown = procs[:limit]
+        print(f"{pal.bold}TOP {len(shown)} INDIVIDUAL PROCESSES{pal.reset} (of {len(procs)} active)")
+        print_proc_table(shown, total_kib, pal)
+        print_footer(any_fallback, pal)
+        return
+
+    groups: dict[str, AppGroup] = {}
+    for p in procs:
+        g = groups.get(p.app_name)
+        if g is None:
+            g = AppGroup(name=p.app_name)
+            groups[p.app_name] = g
+        g.mem_kib += p.mem_kib
+        g.rss_kib += p.rss_kib
+        g.swap_kib += p.swap_kib
+        g.count += 1
+        if not p.used_pss:
+            g.has_rss_fallback = True
+        g.users.add(p.user)
+        if p.cgroup_unit and (p.cgroup_unit.endswith(".service") or p.is_docker):
+            g.hints.add(p.cgroup_unit)
+        elif p.source_hint and p.source_hint != p.user:
+            g.hints.add(p.source_hint)
+        if p.mem_kib >= g.top_proc_mem:
+            g.top_proc_mem = p.mem_kib
+            g.top_proc_cmd = p.cmdline or p.comm
+            g.top_pid = p.pid
+
+    ordered = sorted(groups.values(), key=lambda g: g.mem_kib, reverse=True)
+    if args.all:
+        shown_groups = [g for g in ordered if g.mem_kib >= 10 * 1024] or ordered
+    else:
+        shown_groups = ordered[: args.top]
+
+    max_mem = shown_groups[0].mem_kib if shown_groups else 1
+    shown_sum = sum(g.mem_kib for g in shown_groups)
+
+    print(
+        f"{pal.bold}TOP {len(shown_groups)} MEMORY CONSUMERS (GROUPED BY APP){pal.reset}  "
+        f"{pal.dim}[showing {format_kib(shown_sum)} of {format_kib(tracked_kib)} across {len(groups)} apps / {len(procs)} procs]{pal.reset}"
+    )
+    print(
+        f"{pal.dim}{'#':>2}  {'APP':<22} {'PROCS':>5}  {'RAM':>10}  {'%':>5}  {'SWAP':>8}  "
+        f"{'SHARE':<12}  {'USER / SOURCE'}{pal.reset}"
+    )
+
+    for idx, g in enumerate(shown_groups, 1):
+        pct = (g.mem_kib / total_kib) * 100.0
+        ram_str = format_kib(g.mem_kib) + ("*" if g.has_rss_fallback else " ")
+        swap_cell = format_kib(g.swap_kib) if g.swap_kib >= 1024 else "-"
+        bar = make_bar(g.mem_kib, max_mem, 12, pal, pct)
+
+        user_str = ",".join(sorted(g.users))
+        if g.hints:
+            hint_str = sorted(g.hints)[0]
+            if user_str not in hint_str:
+                source_cell = f"{user_str} [{hint_str}]"
+            else:
+                source_cell = hint_str
+        else:
+            source_cell = user_str
+
+        is_system = any(u != os.environ.get("USER", "") for u in g.users)
+        src_color = pal.yellow if is_system else pal.dim
+        swap_color = pal.magenta if g.swap_kib >= 1024 else pal.dim
+
+        print(
+            f"{pal.dim}{idx:>2}{pal.reset}  "
+            f"{pal.bold}{truncate(g.name, 22):<22}{pal.reset} "
+            f"{g.count:>5}  "
+            f"{ram_str:>10}  "
+            f"{pct:>4.1f}%  "
+            f"{swap_color}{swap_cell:>8}{pal.reset}  "
+            f"{bar}  "
+            f"{src_color}{truncate(source_cell, 34)}{pal.reset}"
+        )
+
+    print_footer(any_fallback, pal)
+
+
+def print_proc_table(procs: list[ProcInfo], total_kib: int, pal: Palette) -> None:
+    max_mem = procs[0].mem_kib if procs else 1
+    print(
+        f"{pal.dim}{'#':>2}  {'PID':>7}  {'USER':<10}  {'RAM':>10}  {'%':>5}  {'SWAP':>8}  "
+        f"{'SHARE':<10}  {'COMMAND'}{pal.reset}"
+    )
+    for idx, p in enumerate(procs, 1):
+        pct = (p.mem_kib / total_kib) * 100.0
+        ram_str = format_kib(p.mem_kib) + ("" if p.used_pss else "*") + (" " if p.used_pss else "")
+        swap_cell = format_kib(p.swap_kib) if p.swap_kib >= 1024 else "-"
+        bar = make_bar(p.mem_kib, max_mem, 10, pal, pct)
+        cmd_preview = p.cmdline if p.cmdline else f"[{p.comm}]"
+        if p.cgroup_unit and (p.cgroup_unit.endswith(".service") or p.is_docker):
+            cmd_preview = f"[{p.cgroup_unit}] {cmd_preview}"
+        swap_color = pal.magenta if p.swap_kib >= 1024 else pal.dim
+        user_color = pal.yellow if p.user != os.environ.get("USER", "") else pal.dim
+        print(
+            f"{pal.dim}{idx:>2}{pal.reset}  "
+            f"{p.pid:>7}  "
+            f"{user_color}{truncate(p.user, 10):<10}{pal.reset}  "
+            f"{ram_str:>10}  "
+            f"{pct:>4.1f}%  "
+            f"{swap_color}{swap_cell:>8}{pal.reset}  "
+            f"{bar}  "
+            f"{truncate(cmd_preview, 54)}"
+        )
+
+
+def print_footer(any_fallback: bool, pal: Palette) -> None:
+    notes = []
+    if any_fallback:
+        notes.append("* RSS fallback for non-owned/system daemons (run 'sudo mem' for exact PSS)")
+    notes.append("Tips: 'mem 20' top 20 | 'mem -p' per-PID | 'mem <app>' inspect app | 'mem -w' live watch")
+    print()
+    for note in notes:
+        print(f"{pal.dim}{note}{pal.reset}")
+
+
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="mem",
+        description="Inspect top RAM consumers grouped by app or process with PSS and GPU/kernel accounting.",
+    )
+    parser.add_argument(
+        "target",
+        nargs="?",
+        help="Optional top count (e.g. 'mem 10') or app/process filter (e.g. 'mem helium')",
+    )
+    parser.add_argument("-n", "--top", type=int, default=15, help="Number of entries to show (default: 15)")
+    parser.add_argument("-p", "--procs", action="store_true", help="List individual processes (PIDs) instead of grouping by app")
+    parser.add_argument("-a", "--all", action="store_true", help="Show all apps >= 10 MiB (or all processes with -p)")
+    parser.add_argument("-g", "--grep", dest="filter", default="", help="Filter processes by app, command, user, or unit name")
+    parser.add_argument(
+        "-w",
+        "--watch",
+        nargs="?",
+        const=2.0,
+        type=float,
+        help="Refresh continuously every N seconds (default: 2s)",
+    )
+    parser.add_argument("--no-color", action="store_true", help="Disable ANSI color output")
+
+    args = parser.parse_args(argv)
+    if args.target:
+        if args.target.isdigit():
+            args.top = max(1, int(args.target))
+        elif not args.filter:
+            args.filter = args.target
+    return args
+
+
+def main() -> int:
+    args = parse_args(sys.argv[1:])
+    use_color = sys.stdout.isatty() and not args.no_color and "NO_COLOR" not in os.environ
+    pal = Palette(use_color)
+
+    if args.watch is not None:
+        interval = max(0.5, args.watch)
+        signal.signal(signal.SIGINT, lambda *_: sys.exit(0))
+        try:
+            while True:
+                sys.stdout.write("\033[2J\033[H")
+                sys.stdout.flush()
+                render(args, pal)
+                time.sleep(interval)
+        except KeyboardInterrupt:
+            return 0
+    else:
+        render(args, pal)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -36,7 +36,7 @@
 - **Voice-to-Text Dictation:** Pressing `Mod + A` toggles local Handy speech-to-text transcription directly into the focused window.
 - **Modular Zsh + `fzf-tab` Completions:** `ZDOTDIR` layout (`zsh/.config/zsh/`) with `fzf-tab` (fuzzy Tab completion with `eza` and `ps` previews), `zsh-vi-mode`, lazy-loaded NVM, `prompt-switch [old|default]` for live Starship theme toggling, and `comp-refresh` for zero-overhead static CLI completions (`kubectl`, `k9s`, `uv`, `gitleaks`, `zellij`, `bw`, `dive`, `xh`, `trip`, `zlib`, plus `aws_completer` and a patched `_networkmanager`).
 - **Kitty Scrollback Search:** Pressing `Ctrl + Shift + F` inside Kitty overlays an interactive fuzzy search (`fzf`) over the full terminal history and output buffer.
-- **DevSecOps Shell Utilities:** Custom Zsh and Fish utilities for system health, including cache cleaning (`clean`), process hunting (`slay`), zombie process tracking (`zombies`), config integrity diffs (`pkgdiff`), and audio stream helpers (`tv-audio`).
+- **DevSecOps Shell Utilities:** Custom Zsh and Fish utilities for system health, including cache cleaning (`clean`), RAM consumer inspection (`mem`), process hunting (`slay`), zombie process tracking (`zombies`), config integrity diffs (`pkgdiff`), and audio stream helpers (`tv-audio`).
 - **Night Light:** Toggles `wlsunset` color temperature to 4000K with `Mod + N`.
 
 ---
@@ -175,6 +175,7 @@ These utilities are defined across `zsh/.config/zsh/` (`aliases.zsh`, `prompt.zs
 | `comp-refresh` | Regenerates static Zsh completions in `~/.config/zsh/completions/` and rebuilds `zcompdump` + `zcompdump.zwc`. |
 | `wifi-networks` | Scans local Wi-Fi networks and prints a table grouped by frequency (2.4, 5, 6 GHz). |
 | `clean` | Cleans pacman cache, paru cache, pip, cargo, docker, and displays free disk space via `duf`. |
+| `mem [N\|app]` | Prints RAM overview, GPU shared (GTT) and kernel breakdown, and top memory consumers grouped by app using PSS (`-p` per-PID, `-w` watch). |
 | `pkgdiff <file>` | Compares a modified system file against the clean upstream package version. |
 | `slay` | Detects and terminates runaway processes consuming more than 90% CPU. |
 | `zombies` | Finds zombie processes and prints their parent PID for cleanup. |
