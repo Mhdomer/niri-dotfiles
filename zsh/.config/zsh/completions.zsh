@@ -17,6 +17,7 @@ zstyle ':fzf-tab:complete:cd:*' fzf-preview 'eza -1 --color=always --icons=auto 
 zstyle ':fzf-tab:complete:__zoxide_z:*' fzf-preview 'eza -1 --color=always --icons=auto $realpath'
 zstyle ':fzf-tab:complete:(nvim|bat|eza|less):*' fzf-preview '[[ -d $realpath ]] && eza -1 --color=always --icons=auto $realpath || bat --color=always --style=numbers --line-range=:120 $realpath 2>/dev/null'
 zstyle ':fzf-tab:complete:kill:argument-rest' fzf-preview 'ps -p $word -o pid,ppid,user,%cpu,%mem,cmd --no-headers'
+zstyle ':fzf-tab:complete:mem:*' fzf-preview 'case "$word" in -*) mem --help 2>/dev/null ;; [0-9]*) mem --color -n "$word" 2>/dev/null ;; *) mem --color -n 10 "$word" 2>/dev/null ;; esac'
 zstyle ':fzf-tab:complete:systemctl-*:*' fzf-preview 'SYSTEMD_COLORS=1 systemctl status $word 2>/dev/null || SYSTEMD_COLORS=1 systemctl --user status $word 2>/dev/null'
 zstyle ':fzf-tab:complete:git-(checkout|switch):*' fzf-preview 'case "$group" in "modified file") git diff --color=always $word ;; *) git log --oneline --color=always -n 15 $word 2>/dev/null ;; esac'
 zstyle ':fzf-tab:complete:git-(diff|add|restore):*' fzf-preview 'git diff --color=always $word 2>/dev/null || bat --color=always --style=numbers --line-range=:120 $realpath 2>/dev/null'

@@ -1,0 +1,54 @@
+#compdef mem
+
+_mem_running_apps() {
+  local -a apps
+  local line
+  while IFS= read -r line; do
+    [[ -n "$line" ]] && apps+=("$line")
+  done < <(mem --complete-apps 2>/dev/null)
+  (( ${#apps[@]} )) && _describe -V -t running-apps 'running app (by RAM)' apps
+}
+
+_mem_top_counts() {
+  local -a counts
+  counts=(
+    '10:Show top 10 consumers'
+    '15:Show top 15 consumers (default)'
+    '20:Show top 20 consumers'
+    '30:Show top 30 consumers'
+  )
+  _describe -V -t counts 'top count' counts
+}
+
+_mem_watch_intervals() {
+  local -a intervals
+  intervals=(
+    '1:Refresh every 1 second'
+    '2:Refresh every 2 seconds (default)'
+    '5:Refresh every 5 seconds'
+  )
+  _describe -V -t intervals 'watch interval (sec)' intervals
+}
+
+_mem_targets() {
+  _alternative \
+    'running-apps:running app (by RAM):_mem_running_apps' \
+    'counts:top count:_mem_top_counts'
+}
+
+_mem() {
+  _arguments -s -S \
+    '(-n --top)'{-n,--top}'[Number of entries to show (default: 15)]:count:_mem_top_counts' \
+    '(-p --procs)'{-p,--procs}'[List individual PIDs instead of grouping by app]' \
+    '(-a --all)'{-a,--all}'[Show all apps >= 10 MiB (or all PIDs with -p)]' \
+    '(-g --grep)'{-g,--grep}'[Filter processes by app, command, user, or unit]:app:_mem_running_apps' \
+    '(-k --kill)'{-k,--kill}'[Stop/kill an app, systemd unit, Docker container, or PID]::target:_mem_running_apps' \
+    '(-f --force)'{-f,--force}'[With -k, send SIGKILL (-9) immediately instead of SIGTERM]' \
+    '(-w --watch)'{-w,--watch}'[Refresh continuously every N seconds (default: 2s)]::seconds:_mem_watch_intervals' \
+    '--color[Force ANSI color output]' \
+    '--no-color[Disable ANSI color output]' \
+    '(-h --help)'{-h,--help}'[Show help message and exit]' \
+    '1:target (count or app):_mem_targets'
+}
+
+_mem "$@"
