@@ -30,4 +30,4 @@ prompt-switch() {
 
 _starship_apply "$(cat "$HOME/.config/zsh/.starship-mode" 2>/dev/null || echo old)"
 
-eval "$(starship init zsh)"
+[[ "$TERM" != "dumb" ]] && eval "$(starship init zsh)"
