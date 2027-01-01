@@ -164,7 +164,6 @@ if [ -s "$NVM_DIR/nvm.sh" ]; then
 fi
 
 if [ -f "$HOME/google-cloud-sdk/path.zsh.inc" ]; then . "$HOME/google-cloud-sdk/path.zsh.inc"; fi
-if [ -f "$HOME/google-cloud-sdk/completion.zsh.inc" ]; then . "$HOME/google-cloud-sdk/completion.zsh.inc"; fi
 
 # Load third-party installer additions written to ~/.zshrc
 if [[ -z "${_HOME_ZSHRC_SOURCED:-}" && -f "$HOME/.zshrc" ]]; then
